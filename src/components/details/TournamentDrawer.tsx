@@ -115,9 +115,11 @@ export const TournamentDrawer: React.FC<TournamentDrawerProps> = ({
             <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg border ${
               isUSKG
                 ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60'
+                : tournament.tour === 'OTHER'
+                ? 'bg-purple-950/80 text-purple-300 border-purple-700/60'
                 : 'bg-blue-950/80 text-blue-300 border-blue-700/60'
             }`}>
-              {tournament.tour === 'USKG' ? 'U.S. Kids Golf' : 'SCJGA'}
+              {tournament.tour === 'USKG' ? 'U.S. Kids Golf' : tournament.tour === 'OTHER' ? (tournament.tourSeries || 'HJGT / Other') : 'SCJGA'}
             </span>
             <span className="text-[10px] uppercase font-bold text-slate-400 px-2 py-0.5 rounded bg-slate-800">
               {tournament.duration}
@@ -293,13 +295,35 @@ export const TournamentDrawer: React.FC<TournamentDrawerProps> = ({
                           ? 'bg-orange-950 text-orange-300 border-orange-500/60'
                           : currentStatus === 'considering'
                           ? 'bg-amber-950 text-amber-300 border-amber-500/60'
+                          : currentStatus === 'planned'
+                          ? 'bg-blue-950 text-blue-300 border-blue-500/60'
+                          : currentStatus === 'waitlist'
+                          ? 'bg-purple-950 text-purple-300 border-purple-500/60'
+                          : currentStatus === 'cancel_pending'
+                          ? 'bg-rose-950 text-rose-300 border-rose-500/60'
+                          : currentStatus === 'skipped'
+                          ? 'bg-slate-900 text-slate-400 border-slate-700'
                           : 'bg-slate-900 text-slate-400 border-slate-800'
                       }`}>
-                        {currentStatus === 'registered' ? '⭐ Signed Up' : currentStatus === 'contingent' ? '🔶 Contingent' : currentStatus === 'considering' ? '💡 Considering' : '⛳ Not Signed Up'}
+                        {currentStatus === 'registered'
+                          ? '⭐ Signed Up'
+                          : currentStatus === 'contingent'
+                          ? '🔶 Contingent'
+                          : currentStatus === 'considering'
+                          ? '💡 Considering'
+                          : currentStatus === 'planned'
+                          ? '📋 Planned'
+                          : currentStatus === 'waitlist'
+                          ? '⏳ Waitlist'
+                          : currentStatus === 'cancel_pending'
+                          ? '🚫 Cancelling'
+                          : currentStatus === 'skipped'
+                          ? '⊘ Skipped'
+                          : '⛳ Not Signed Up'}
                       </span>
                     </div>
 
-                    {/* 4-way Status Selector Buttons */}
+                    {/* Status Selector Buttons (4x2 Grid) */}
                     <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-slate-800/80">
                       <button
                         onClick={() => onSetRegistration(tournament.id, p.id, 'registered')}
@@ -324,6 +348,17 @@ export const TournamentDrawer: React.FC<TournamentDrawerProps> = ({
                         <span>Contingent</span>
                       </button>
                       <button
+                        onClick={() => onSetRegistration(tournament.id, p.id, 'planned')}
+                        className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-1 text-center ${
+                          currentStatus === 'planned'
+                            ? 'bg-blue-600 text-white shadow-md ring-2 ring-blue-400'
+                            : 'bg-slate-900 hover:bg-slate-800 text-blue-300 hover:text-white border border-slate-800'
+                        }`}
+                      >
+                        <span>📋</span>
+                        <span>Planned</span>
+                      </button>
+                      <button
                         onClick={() => onSetRegistration(tournament.id, p.id, 'considering')}
                         className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-1 text-center ${
                           currentStatus === 'considering'
@@ -333,6 +368,39 @@ export const TournamentDrawer: React.FC<TournamentDrawerProps> = ({
                       >
                         <span>💡</span>
                         <span>Considering</span>
+                      </button>
+                      <button
+                        onClick={() => onSetRegistration(tournament.id, p.id, 'waitlist')}
+                        className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-1 text-center ${
+                          currentStatus === 'waitlist'
+                            ? 'bg-purple-600 text-white shadow-md ring-2 ring-purple-400'
+                            : 'bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-white border border-slate-800'
+                        }`}
+                      >
+                        <span>⏳</span>
+                        <span>Waitlist</span>
+                      </button>
+                      <button
+                        onClick={() => onSetRegistration(tournament.id, p.id, 'cancel_pending')}
+                        className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-1 text-center ${
+                          currentStatus === 'cancel_pending'
+                            ? 'bg-rose-600 text-white shadow-md ring-2 ring-rose-400'
+                            : 'bg-slate-900 hover:bg-slate-800 text-rose-300 hover:text-white border border-slate-800'
+                        }`}
+                      >
+                        <span>🚫</span>
+                        <span>Cancelling</span>
+                      </button>
+                      <button
+                        onClick={() => onSetRegistration(tournament.id, p.id, 'skipped')}
+                        className={`py-2 px-1 rounded-xl text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-1 text-center ${
+                          currentStatus === 'skipped'
+                            ? 'bg-slate-600 text-white shadow-md ring-2 ring-slate-400'
+                            : 'bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800'
+                        }`}
+                      >
+                        <span>⊘</span>
+                        <span>Skipped</span>
                       </button>
                       <button
                         onClick={() => onSetRegistration(tournament.id, p.id, 'not_registered')}

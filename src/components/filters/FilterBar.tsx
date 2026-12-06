@@ -192,6 +192,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             >
               SCJGA
             </button>
+            <button
+              onClick={() => setFilters((prev) => ({ ...prev, tour: 'OTHER' }))}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                filters.tour === 'OTHER'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : 'text-purple-400 hover:bg-purple-950/40'
+              }`}
+            >
+              HJGT / Other
+            </button>
           </div>
 
           {/* 2. Duration Filter */}

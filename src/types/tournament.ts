@@ -107,7 +107,7 @@ export type FilterRegistrationStatus = 'registered' | 'contingent' | 'considerin
 export type SortOption = 'date' | 'deadline' | 'distance';
 
 export interface FilterState {
-  tour: 'ALL' | 'USKG' | 'SCJGA';
+  tour: 'ALL' | 'USKG' | 'SCJGA' | 'OTHER';
   duration: 'ALL' | '1-Day' | '2-Day';
   selectedStatuses: FilterRegistrationStatus[]; // Multi-select: empty array = All
   selectedPlayerId: 'ALL' | string;

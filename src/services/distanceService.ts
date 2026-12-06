@@ -34,6 +34,10 @@ export const OWEN_HOME_GOOGLE_MAPS_ETAS: Record<string, { distanceMiles: number;
   'cc-south-carolina': { distanceMiles: 105.0, driveTimeMinutes: 105 },// 1 hr 45 mins via US-52 N
   'diamondback': { distanceMiles: 115.0, driveTimeMinutes: 125 },      // 2 hr 05 mins via US-17 N / SC-9
   'rose-hill': { distanceMiles: 102.0, driveTimeMinutes: 115 },        // 1 hr 55 mins via US-17 S / US-278
+  'palmetto-dunes-arthur-hills': { distanceMiles: 112.0, driveTimeMinutes: 130 }, // 2 hr 10 mins via US-17 S / US-278
+  'wild-dunes': { distanceMiles: 11.0, driveTimeMinutes: 22 },         // 22 mins via SC-41 / SC-517
+  'unc-finley': { distanceMiles: 235.0, driveTimeMinutes: 235 },       // 3 hr 55 mins via US-17 N / I-95 N / I-40 W
+  'westcott-plantation': { distanceMiles: 28.0, driveTimeMinutes: 38 },// 38 mins via I-526 W
 };
 
 /**
