@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ViewMode, Tournament } from './types/tournament';
+import { ViewMode, Tournament, Player, UserLocation } from './types/tournament';
 import { usePlayers } from './hooks/usePlayers';
 import { useLocation } from './hooks/useLocation';
 import { useTournaments } from './hooks/useTournaments';
@@ -20,6 +20,37 @@ import {
   ApprovalStatus,
 } from './services/syncService';
 import { SEED_TOURNAMENTS } from './data/seedTournaments';
+import { DEFAULT_USER_LOCATIONS } from './data/courses';
+
+const GENERIC_DEFAULT_LOCATION: UserLocation = {
+  address: '100 Broad St, Charleston, SC 29401',
+  lat: 32.7765,
+  lng: -79.9311,
+  label: 'Downtown Charleston',
+};
+
+function stripPersonalRegistrations(list: Tournament[]): Tournament[] {
+  return list.map((t) => ({
+    ...t,
+    playerRegistrations: {},
+    playerTeeTimes: undefined,
+  }));
+}
+
+function createCleanPlayer(displayName?: string | null): Player[] {
+  return [
+    {
+      id: 'player-primary',
+      name: displayName?.trim() || 'My Golfer',
+      uskidsDivision: 'Local Tour',
+      scjgaDivision: 'Junior Division',
+      warmupMinutes: 60,
+      color: '#10b981',
+      avatarEmoji: '⛳',
+      isDefault: true,
+    },
+  ];
+}
 
 // Layout & Components
 import { Header } from './components/layout/Header';
@@ -41,7 +72,7 @@ import { AccessGate } from './components/auth/AccessGate';
 import { AdminModal } from './components/auth/AdminModal';
 
 export function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>('profile');
+  const [viewMode, setViewMode] = useState<ViewMode>('timeline');
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
 
   // Modal open states
@@ -145,6 +176,9 @@ export function App() {
         listAccessRequests()
           .then((reqs) => setPendingApprovalCount(reqs.filter((r) => r.status === 'pending').length))
           .catch(() => {});
+      } else {
+        // Non-admin users should not land on Owen's private profile view
+        setViewMode((prev) => (prev === 'profile' ? 'timeline' : prev));
       }
     } catch (err) {
       console.error('Failed to verify access status:', err);
@@ -182,7 +216,8 @@ export function App() {
         if (cancelled) return;
 
         setSharedTournaments(shared);
-        const baseCatalog = mergeBaseCatalog(SEED_TOURNAMENTS, shared);
+        const rawBaseCatalog = mergeBaseCatalog(SEED_TOURNAMENTS, shared);
+        const cleanBaseCatalog = stripPersonalRegistrations(rawBaseCatalog);
 
         if (preferences) {
           if (Array.isArray(preferences.players) && preferences.players.length > 0) {
@@ -198,13 +233,23 @@ export function App() {
             setFilters((prev) => ({ ...prev, ...preferences.filters }));
           }
         } else {
-          // First sign-in: seed cloud with existing local preferences
+          // First sign-in: admins keep Owen's seed defaults; new users start with zero personal data
+          const initialPlayers = isAdmin ? players : createCleanPlayer(authUser.displayName);
+          const initialLocation = isAdmin ? userLocation : GENERIC_DEFAULT_LOCATION;
+          const initialSelectedPlayerId = isAdmin ? selectedPlayerId : initialPlayers[0].id;
+
+          if (!isAdmin) {
+            setPlayers(initialPlayers);
+            updateLocation(initialLocation);
+            setSelectedPlayerId(initialSelectedPlayerId);
+          }
+
           await saveUserPreferences(authUser.uid, {
             email: authUser.email,
             displayName: authUser.displayName,
-            userLocation,
-            players,
-            defaultPlayerId: selectedPlayerId,
+            userLocation: initialLocation,
+            players: initialPlayers,
+            defaultPlayerId: initialSelectedPlayerId,
             filters: {
               tour: filters.tour,
               duration: filters.duration,
@@ -215,11 +260,12 @@ export function App() {
         }
 
         if (overlay) {
-          setAllTournaments(mergeTournamentOverlay(baseCatalog, overlay));
+          setAllTournaments(mergeTournamentOverlay(cleanBaseCatalog, overlay));
         } else {
-          // First sign-in: seed cloud with existing local tournament registrations/tee times
-          setAllTournaments(baseCatalog);
-          await saveUserTournaments(authUser.uid, tournaments, baseCatalog);
+          // First sign-in: admins seed with Owen's existing schedule; new users start with zero registrations
+          const initialTournaments = isAdmin ? rawBaseCatalog : cleanBaseCatalog;
+          setAllTournaments(initialTournaments);
+          await saveUserTournaments(authUser.uid, initialTournaments, cleanBaseCatalog);
         }
 
         if (!cancelled) {
@@ -238,7 +284,7 @@ export function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser?.uid, approvalStatus]);
+  }, [authUser?.uid, approvalStatus, isAdmin]);
 
   // Debounced cloud persistence for user preferences (players, location, filters)
   useEffect(() => {
@@ -389,15 +435,31 @@ export function App() {
     downloadFile(ics, 'charleston_junior_golf_tournaments.ics', 'text/calendar;charset=utf-8');
   };
 
-  // Reset to default seed data
+  // Reset to default seed data (clean slate for non-admin users)
   const handleResetData = () => {
-    if (window.confirm('Reset all tournaments and golfers back to default seed data?')) {
-      const reset = resetAllToDefaults();
-      setAllTournaments(reset.tournaments);
-      setPlayers(reset.players);
-      updateLocation(reset.location);
+    if (window.confirm('Reset all tournaments and golfers back to default data?')) {
+      if (isAdmin) {
+        const reset = resetAllToDefaults();
+        setAllTournaments(reset.tournaments);
+        setPlayers(reset.players);
+        updateLocation(reset.location);
+      } else {
+        const cleanBase = stripPersonalRegistrations(
+          mergeBaseCatalog(SEED_TOURNAMENTS, sharedTournaments)
+        );
+        const cleanPlayers = createCleanPlayer(authUser?.displayName);
+        setAllTournaments(cleanBase);
+        setPlayers(cleanPlayers);
+        setSelectedPlayerId(cleanPlayers[0].id);
+        updateLocation(GENERIC_DEFAULT_LOCATION);
+      }
     }
   };
+
+  // Hide Owen's personal Rivertowne home preset from non-admin users
+  const visiblePresetLocations = isAdmin
+    ? presetLocations
+    : DEFAULT_USER_LOCATIONS.filter((loc) => !loc.address.toLowerCase().includes('rivertowne'));
 
   const nextTournamentETA = stats.nextTournament
     ? getDistanceAndETA(stats.nextTournament.course)
@@ -524,7 +586,7 @@ export function App() {
           />
         )}
 
-        {viewMode === 'profile' && (
+        {viewMode === 'profile' && isAdmin && (
           <ProfileView onNavigateToSchedule={() => setViewMode('timeline')} />
         )}
 
@@ -570,7 +632,7 @@ export function App() {
         isOpen={isLocationModalOpen}
         onClose={() => setIsLocationModalOpen(false)}
         userLocation={userLocation}
-        presetLocations={presetLocations}
+        presetLocations={visiblePresetLocations}
         onSelectPreset={selectPresetLocation}
         onSetCustomAddress={setCustomAddress}
         isGeocoding={isGeocoding}

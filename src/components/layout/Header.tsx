@@ -132,17 +132,19 @@ export const Header: React.FC<HeaderProps> = ({
               <MapIcon className="w-3.5 h-3.5" />
               Course Map & ETA
             </button>
-            <button
-              onClick={() => setViewMode('profile')}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                viewMode === 'profile'
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <User className="w-3.5 h-3.5" />
-              Profile
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setViewMode('profile')}
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  viewMode === 'profile'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/40'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                }`}
+              >
+                <User className="w-3.5 h-3.5" />
+                Profile
+              </button>
+            )}
           </div>
 
           {/* Right Actions: Address, Active Player, Ingest & Actions */}
@@ -411,8 +413,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Mobile View Switcher Tabs - 2x2 Grid */}
-        <div className="grid grid-cols-4 lg:hidden gap-1 py-2 border-t border-slate-800/80 text-xs font-medium">
+        {/* Mobile View Switcher Tabs */}
+        <div className={`grid ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'} lg:hidden gap-1 py-2 border-t border-slate-800/80 text-xs font-medium`}>
           <button
             onClick={() => setViewMode('timeline')}
             className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg transition-all ${
@@ -440,15 +442,17 @@ export const Header: React.FC<HeaderProps> = ({
             <MapIcon className="w-4 h-4" />
             <span className="text-[10px]">Map</span>
           </button>
-          <button
-            onClick={() => setViewMode('profile')}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg transition-all ${
-              viewMode === 'profile' ? 'bg-emerald-600 text-white font-semibold' : 'text-slate-400'
-            }`}
-          >
-            <User className="w-4 h-4" />
-            <span className="text-[10px]">Profile</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => setViewMode('profile')}
+              className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-lg transition-all ${
+                viewMode === 'profile' ? 'bg-emerald-600 text-white font-semibold' : 'text-slate-400'
+              }`}
+            >
+              <User className="w-4 h-4" />
+              <span className="text-[10px]">Profile</span>
+            </button>
+          )}
         </div>
       </div>
     </header>
