@@ -1,7 +1,7 @@
 import fs from 'fs';
 import https from 'https';
 
-const SCJGA_SCHEDULE_URL = 'https://scjga.bluegolf.com/bluegolf/scjga26/schedule/upcoming.htm?display=champ';
+const SCJGA_SCHEDULE_URL = 'https://scjga.bluegolf.com/bluegolf/scjga27/schedule/index.htm?display=champ';
 
 function fetchUrl(url) {
   return new Promise((resolve, reject) => {
