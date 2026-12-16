@@ -2,19 +2,21 @@ import React, { useState } from 'react';
 import { Tournament, TourType, EventDuration, Player, Course } from '../../types/tournament';
 import { COURSES } from '../../data/courses';
 import { findMatchingCourse } from '../../services/ingestService';
-import { Plus, X, Calendar as CalendarIcon, Check } from 'lucide-react';
+import { Plus, X, Check, Globe } from 'lucide-react';
 
 interface AddTournamentModalProps {
   isOpen: boolean;
   onClose: () => void;
   players: Player[];
-  onAddTournament: (tournament: Tournament) => void;
+  isAdmin?: boolean;
+  onAddTournament: (tournament: Tournament, options?: { publishShared?: boolean }) => void;
 }
 
 export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
   isOpen,
   onClose,
   players,
+  isAdmin = false,
   onAddTournament,
 }) => {
   const [name, setName] = useState('');
@@ -26,10 +28,14 @@ export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
   const [duration, setDuration] = useState<EventDuration>('1-Day');
   const [entryFee, setEntryFee] = useState<string>('65');
+  const [registrationOpenDate, setRegistrationOpenDate] = useState('');
+  const [registrationDeadline, setRegistrationDeadline] = useState('');
   const [registrationUrl, setRegistrationUrl] = useState('');
+  const [officialUrl, setOfficialUrl] = useState('');
   const [yardageOrFormat, setYardageOrFormat] = useState('Stroke Play');
   const [notes, setNotes] = useState('');
   const [registeredPlayerIds, setRegisteredPlayerIds] = useState<string[]>([players[0]?.id || 'p1']);
+  const [publishShared, setPublishShared] = useState<boolean>(isAdmin);
 
   if (!isOpen) return null;
 
@@ -67,8 +73,15 @@ export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
       playerRegistrations[p.id] = registeredPlayerIds.includes(p.id) ? 'registered' : 'not_registered';
     });
 
+    const slug = name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 32);
+
     const newTournament: Tournament = {
-      id: `custom-${Date.now()}`,
+      id: `${tour.toLowerCase()}-${startDate}-${slug || Date.now()}`,
       name: name.trim(),
       tour,
       tourSeries,
@@ -78,13 +91,22 @@ export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
       endDate: duration === '1-Day' ? startDate : endDate,
       duration,
       entryFee: entryFee ? parseFloat(entryFee) : undefined,
+      registrationOpenDate: registrationOpenDate || undefined,
+      registrationDeadline: registrationDeadline || undefined,
       registrationUrl: registrationUrl.trim() || undefined,
+      officialUrl: officialUrl.trim() || registrationUrl.trim() || undefined,
       yardageOrFormat: yardageOrFormat.trim() || undefined,
       notes: notes.trim() || undefined,
       playerRegistrations,
     };
 
-    onAddTournament(newTournament);
+    onAddTournament(newTournament, { publishShared: isAdmin && publishShared });
+    setName('');
+    setNotes('');
+    setRegistrationOpenDate('');
+    setRegistrationDeadline('');
+    setRegistrationUrl('');
+    setOfficialUrl('');
     onClose();
   };
 
@@ -212,6 +234,35 @@ export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
             </div>
           </div>
 
+          {/* Signup Opens & Signup Deadline */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="add-reg-open" className="block font-bold text-slate-300 mb-1">
+                Signup Opens (Optional)
+              </label>
+              <input
+                id="add-reg-open"
+                type="date"
+                value={registrationOpenDate}
+                onChange={(e) => setRegistrationOpenDate(e.target.value)}
+                className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="add-reg-deadline" className="block font-bold text-slate-300 mb-1">
+                Signup Deadline (Optional)
+              </label>
+              <input
+                id="add-reg-deadline"
+                type="date"
+                value={registrationDeadline}
+                onChange={(e) => setRegistrationDeadline(e.target.value)}
+                className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
           {/* Fee & Registration URL */}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -236,6 +287,42 @@ export const AddTournamentModal: React.FC<AddTournamentModalProps> = ({
               />
             </div>
           </div>
+
+          {/* Official Event Page Link */}
+          <div>
+            <label htmlFor="add-official-url" className="block font-bold text-slate-300 mb-1">
+              Official Event / Tour Page URL (Optional)
+            </label>
+            <input
+              id="add-official-url"
+              type="url"
+              placeholder="https://scjga.bluegolf.com/..."
+              value={officialUrl}
+              onChange={(e) => setOfficialUrl(e.target.value)}
+              className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          {/* Admin-only: Publish to Shared Catalog */}
+          {isAdmin && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-950/30 border border-amber-600/40 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={publishShared}
+                onChange={(e) => setPublishShared(e.target.checked)}
+                className="mt-0.5 rounded border-amber-500 accent-amber-500"
+              />
+              <div>
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Publish to Shared Catalog (All Approved Users)</span>
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Saves to Firestore <code className="text-amber-200">sharedTournaments</code> so every approved family sees this event.
+                </div>
+              </div>
+            </label>
+          )}
 
           {/* Player Sign Up Checkboxes */}
           <div>

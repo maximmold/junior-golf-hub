@@ -35,6 +35,12 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // Shared tournament catalog: readable by all approved users, writable only by admins
+    match /sharedTournaments/{tournamentId} {
+      allow read: if isApproved();
+      allow write: if isAdmin();
+    }
+
     // Private per-user data: strictly gated to approved owner
     match /users/{uid} {
       allow read, write: if isApproved() && request.auth.uid == uid;

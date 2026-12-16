@@ -4,6 +4,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   collection,
   serverTimestamp,
 } from 'firebase/firestore';
@@ -58,9 +59,6 @@ export interface CloudUserData {
   overlay: UserTournamentOverlay | null;
 }
 
-const SEED_IDS = new Set(SEED_TOURNAMENTS.map((t) => t.id));
-const SEED_MAP = new Map(SEED_TOURNAMENTS.map((t) => [t.id, t]));
-
 /**
  * Strip undefined values recursively so Firestore setDoc never rejects payloads.
  */
@@ -82,16 +80,22 @@ function stripUndefined<T>(value: T): T {
 
 /**
  * Extract compact per-user overlay (registrations, tee times, custom notes, and custom events)
- * relative to the bundled SEED_TOURNAMENTS catalog.
+ * relative to the active base catalog (SEED_TOURNAMENTS + admin sharedTournaments).
  */
-export function extractTournamentOverlay(tournaments: Tournament[]): UserTournamentOverlay {
+export function extractTournamentOverlay(
+  tournaments: Tournament[],
+  baseCatalog: Tournament[] = SEED_TOURNAMENTS
+): UserTournamentOverlay {
+  const baseIds = new Set(baseCatalog.map((t) => t.id));
+  const baseMap = new Map(baseCatalog.map((t) => [t.id, t]));
+
   const registrations: Record<string, Record<string, RegistrationStatus>> = {};
   const teeTimes: Record<string, Record<string, string>> = {};
   const notes: Record<string, string> = {};
   const customTournaments: Tournament[] = [];
 
   for (const t of tournaments) {
-    if (!SEED_IDS.has(t.id)) {
+    if (!baseIds.has(t.id)) {
       customTournaments.push(t);
       continue;
     }
@@ -104,8 +108,8 @@ export function extractTournamentOverlay(tournaments: Tournament[]): UserTournam
       teeTimes[t.id] = { ...t.playerTeeTimes };
     }
 
-    const seed = SEED_MAP.get(t.id);
-    if (t.notes !== undefined && t.notes !== seed?.notes) {
+    const base = baseMap.get(t.id);
+    if (t.notes !== undefined && t.notes !== base?.notes) {
       notes[t.id] = t.notes;
     }
   }
@@ -114,32 +118,50 @@ export function extractTournamentOverlay(tournaments: Tournament[]): UserTournam
 }
 
 /**
- * Merge a user's Firestore overlay onto the latest bundled SEED_TOURNAMENTS catalog.
+ * Merge admin-published sharedTournaments on top of bundled SEED_TOURNAMENTS.
+ */
+export function mergeBaseCatalog(
+  seedTournaments: Tournament[],
+  sharedTournaments: Tournament[]
+): Tournament[] {
+  const map = new Map<string, Tournament>();
+  for (const s of seedTournaments) {
+    map.set(s.id, s);
+  }
+  for (const sh of sharedTournaments) {
+    map.set(sh.id, { ...sh, playerRegistrations: {} });
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Merge a user's Firestore overlay onto the active base catalog (seed + shared).
  */
 export function mergeTournamentOverlay(
-  seedTournaments: Tournament[],
+  baseCatalog: Tournament[],
   overlay: UserTournamentOverlay | null
 ): Tournament[] {
-  if (!overlay) return seedTournaments;
+  if (!overlay) return baseCatalog;
 
-  const mergedSeed = seedTournaments.map((seed) => {
-    const regOverride = overlay.registrations?.[seed.id];
-    const teeOverride = overlay.teeTimes?.[seed.id];
-    const noteOverride = overlay.notes?.[seed.id];
+  const baseIds = new Set(baseCatalog.map((t) => t.id));
+  const mergedBase = baseCatalog.map((base) => {
+    const regOverride = overlay.registrations?.[base.id];
+    const teeOverride = overlay.teeTimes?.[base.id];
+    const noteOverride = overlay.notes?.[base.id];
 
     return {
-      ...seed,
+      ...base,
       playerRegistrations: regOverride ? { ...regOverride } : {},
-      playerTeeTimes: teeOverride ? { ...teeOverride } : seed.playerTeeTimes,
-      notes: noteOverride !== undefined ? noteOverride : seed.notes,
+      playerTeeTimes: teeOverride ? { ...teeOverride } : base.playerTeeTimes,
+      notes: noteOverride !== undefined ? noteOverride : base.notes,
     };
   });
 
   const custom = Array.isArray(overlay.customTournaments)
-    ? overlay.customTournaments.filter((t) => !SEED_IDS.has(t.id))
+    ? overlay.customTournaments.filter((t) => !baseIds.has(t.id))
     : [];
 
-  return [...custom, ...mergedSeed];
+  return [...custom, ...mergedBase];
 }
 
 /**
@@ -184,17 +206,58 @@ export async function saveUserPreferences(
  */
 export async function saveUserTournaments(
   uid: string,
-  tournaments: Tournament[]
+  tournaments: Tournament[],
+  baseCatalog: Tournament[] = SEED_TOURNAMENTS
 ): Promise<void> {
   if (!db) return;
 
   const tournamentsDocRef = doc(db, 'users', uid, 'data', 'tournaments');
-  const overlay = extractTournamentOverlay(tournaments);
+  const overlay = extractTournamentOverlay(tournaments, baseCatalog);
   const payload = stripUndefined({
     ...overlay,
     updatedAt: serverTimestamp(),
   });
   await setDoc(tournamentsDocRef, payload, { merge: true });
+}
+
+/**
+ * Load all admin-published shared tournaments from Firestore.
+ */
+export async function loadSharedTournaments(): Promise<Tournament[]> {
+  if (!db) return [];
+  const snap = await getDocs(collection(db, 'sharedTournaments'));
+  return snap.docs.map((d) => ({
+    ...(d.data() as Tournament),
+    id: d.id,
+  }));
+}
+
+/**
+ * Admin-only: publish or update a shared tournament visible to all approved users.
+ */
+export async function saveSharedTournament(
+  tournament: Tournament,
+  adminEmail?: string | null
+): Promise<void> {
+  if (!db) return;
+  const ref = doc(db, 'sharedTournaments', tournament.id);
+  const { playerRegistrations: _ignoredRegs, playerTeeTimes: _ignoredTees, ...catalogFields } =
+    tournament;
+  const payload = stripUndefined({
+    ...catalogFields,
+    playerRegistrations: {},
+    publishedBy: adminEmail || 'admin',
+    updatedAt: serverTimestamp(),
+  });
+  await setDoc(ref, payload, { merge: true });
+}
+
+/**
+ * Admin-only: remove a tournament from the shared catalog.
+ */
+export async function deleteSharedTournament(tournamentId: string): Promise<void> {
+  if (!db) return;
+  await deleteDoc(doc(db, 'sharedTournaments', tournamentId));
 }
 
 /**

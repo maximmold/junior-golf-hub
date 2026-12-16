@@ -10,6 +10,10 @@ import {
   loadUserCloudData,
   saveUserPreferences,
   saveUserTournaments,
+  loadSharedTournaments,
+  saveSharedTournament,
+  deleteSharedTournament,
+  mergeBaseCatalog,
   mergeTournamentOverlay,
   checkOrCreateAccessRequest,
   listAccessRequests,
@@ -58,6 +62,7 @@ export function App() {
   // Cloud Sync state
   const [syncStatus, setSyncStatus] = useState<'idle' | 'loading' | 'syncing' | 'synced' | 'error'>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [sharedTournaments, setSharedTournaments] = useState<Tournament[]>([]);
   const hydratedUidRef = useRef<string | null>(null);
 
   // Auth hook
@@ -172,9 +177,12 @@ export function App() {
     setSyncError(null);
     hydratedUidRef.current = null;
 
-    loadUserCloudData(authUser.uid)
-      .then(async ({ preferences, overlay }) => {
+    Promise.all([loadSharedTournaments(), loadUserCloudData(authUser.uid)])
+      .then(async ([shared, { preferences, overlay }]) => {
         if (cancelled) return;
+
+        setSharedTournaments(shared);
+        const baseCatalog = mergeBaseCatalog(SEED_TOURNAMENTS, shared);
 
         if (preferences) {
           if (Array.isArray(preferences.players) && preferences.players.length > 0) {
@@ -207,10 +215,11 @@ export function App() {
         }
 
         if (overlay) {
-          setAllTournaments(mergeTournamentOverlay(SEED_TOURNAMENTS, overlay));
+          setAllTournaments(mergeTournamentOverlay(baseCatalog, overlay));
         } else {
           // First sign-in: seed cloud with existing local tournament registrations/tee times
-          await saveUserTournaments(authUser.uid, tournaments);
+          setAllTournaments(baseCatalog);
+          await saveUserTournaments(authUser.uid, tournaments, baseCatalog);
         }
 
         if (!cancelled) {
@@ -277,9 +286,10 @@ export function App() {
   useEffect(() => {
     if (!authUser || hydratedUidRef.current !== authUser.uid) return;
 
+    const baseCatalog = mergeBaseCatalog(SEED_TOURNAMENTS, sharedTournaments);
     setSyncStatus('syncing');
     const timer = window.setTimeout(() => {
-      saveUserTournaments(authUser.uid, tournaments)
+      saveUserTournaments(authUser.uid, tournaments, baseCatalog)
         .then(() => {
           setSyncStatus('synced');
           setSyncError(null);
@@ -292,7 +302,56 @@ export function App() {
     }, 500);
 
     return () => window.clearTimeout(timer);
-  }, [authUser, tournaments]);
+  }, [authUser, tournaments, sharedTournaments]);
+
+  // Add tournament (supports admin publishing to shared Firestore catalog)
+  const handleAddTournament = async (
+    newT: Tournament,
+    options?: { publishShared?: boolean }
+  ) => {
+    addTournament(newT);
+    if (isAdmin && options?.publishShared) {
+      try {
+        await saveSharedTournament(newT, authUser?.email);
+        setSharedTournaments((prev) => [newT, ...prev.filter((item) => item.id !== newT.id)]);
+      } catch (err) {
+        console.error('Failed to publish shared tournament:', err);
+        setSyncError('Saved locally, but failed to publish to shared catalog.');
+      }
+    }
+  };
+
+  // Admin bulk-publish shared tournaments (for computer-use / scraper sync)
+  const handleBulkPublishShared = async (items: Tournament[]) => {
+    await Promise.all(items.map((t) => saveSharedTournament(t, authUser?.email)));
+    setSharedTournaments((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t]));
+      items.forEach((t) => map.set(t.id, t));
+      return Array.from(map.values());
+    });
+    const mergedMap = new Map(tournaments.map((t) => [t.id, t]));
+    items.forEach((t) => {
+      const existing = mergedMap.get(t.id);
+      mergedMap.set(
+        t.id,
+        existing
+          ? {
+              ...t,
+              playerRegistrations: existing.playerRegistrations,
+              playerTeeTimes: existing.playerTeeTimes,
+            }
+          : t
+      );
+    });
+    setAllTournaments(Array.from(mergedMap.values()));
+  };
+
+  // Admin delete shared tournament
+  const handleDeleteSharedTournament = async (tournamentId: string) => {
+    await deleteSharedTournament(tournamentId);
+    setSharedTournaments((prev) => prev.filter((t) => t.id !== tournamentId));
+    deleteTournament(tournamentId);
+  };
 
   // Keep filters.selectedPlayerId synced with selectedPlayerId
   const handleSelectPlayer = (id: string) => {
@@ -539,7 +598,8 @@ export function App() {
         isOpen={isAddTournamentModalOpen}
         onClose={() => setIsAddTournamentModalOpen(false)}
         players={players}
-        onAddTournament={addTournament}
+        isAdmin={isAdmin}
+        onAddTournament={handleAddTournament}
       />
 
       <TournamentDrawer
@@ -571,7 +631,11 @@ export function App() {
           isOpen={isAdminModalOpen}
           onClose={() => setIsAdminModalOpen(false)}
           adminEmail={authUser?.email}
+          sharedTournaments={sharedTournaments}
           onPendingCountChange={setPendingApprovalCount}
+          onOpenAddTournament={() => setIsAddTournamentModalOpen(true)}
+          onBulkPublishShared={handleBulkPublishShared}
+          onDeleteShared={handleDeleteSharedTournament}
         />
       )}
 
