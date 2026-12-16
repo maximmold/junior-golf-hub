@@ -1,5 +1,33 @@
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  collection,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { User } from 'firebase/auth';
 import { db } from './firebase';
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AccessRequestDoc {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string | null;
+  status: ApprovalStatus;
+  requestedAt?: unknown;
+  reviewedAt?: unknown;
+  reviewedBy?: string;
+}
+
+export interface UserAccessState {
+  isAdmin: boolean;
+  approvalStatus: ApprovalStatus;
+  request: AccessRequestDoc | null;
+}
 import {
   Tournament,
   Player,
@@ -167,4 +195,96 @@ export async function saveUserTournaments(
     updatedAt: serverTimestamp(),
   });
   await setDoc(tournamentsDocRef, payload, { merge: true });
+}
+
+/**
+ * Check whether the signed-in user is an admin or approved.
+ * If neither admin nor existing access request is found, automatically creates a 'pending' request.
+ */
+export async function checkOrCreateAccessRequest(user: User): Promise<UserAccessState> {
+  if (!db) {
+    return { isAdmin: false, approvalStatus: 'pending', request: null };
+  }
+
+  const adminRef = doc(db, 'admins', user.uid);
+  const requestRef = doc(db, 'accessRequests', user.uid);
+
+  const [adminSnap, reqSnap] = await Promise.all([getDoc(adminRef), getDoc(requestRef)]);
+  const isAdmin = adminSnap.exists();
+
+  if (isAdmin) {
+    return {
+      isAdmin: true,
+      approvalStatus: 'approved',
+      request: reqSnap.exists() ? (reqSnap.data() as AccessRequestDoc) : null,
+    };
+  }
+
+  if (reqSnap.exists()) {
+    const data = reqSnap.data() as AccessRequestDoc;
+    return {
+      isAdmin: false,
+      approvalStatus: data.status || 'pending',
+      request: data,
+    };
+  }
+
+  // First-time sign-in: create a pending access request
+  const newRequest: AccessRequestDoc = {
+    uid: user.uid,
+    email: user.email || '',
+    displayName: user.displayName || user.email?.split('@')[0] || 'New User',
+    photoURL: user.photoURL || null,
+    status: 'pending',
+  };
+
+  await setDoc(
+    requestRef,
+    stripUndefined({
+      ...newRequest,
+      requestedAt: serverTimestamp(),
+    })
+  );
+
+  return {
+    isAdmin: false,
+    approvalStatus: 'pending',
+    request: newRequest,
+  };
+}
+
+/**
+ * Admin-only: list all user access requests.
+ */
+export async function listAccessRequests(): Promise<AccessRequestDoc[]> {
+  if (!db) return [];
+  const snap = await getDocs(collection(db, 'accessRequests'));
+  const items = snap.docs.map((d) => ({
+    ...(d.data() as AccessRequestDoc),
+    uid: d.id,
+  }));
+
+  // Sort: pending first, then approved, then rejected
+  const order: Record<ApprovalStatus, number> = { pending: 0, approved: 1, rejected: 2 };
+  return items.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
+}
+
+/**
+ * Admin-only: approve, reject, or reset a user's access status.
+ */
+export async function updateAccessRequestStatus(
+  targetUid: string,
+  status: ApprovalStatus,
+  adminEmail?: string | null
+): Promise<void> {
+  if (!db) return;
+  const requestRef = doc(db, 'accessRequests', targetUid);
+  await updateDoc(
+    requestRef,
+    stripUndefined({
+      status,
+      reviewedAt: serverTimestamp(),
+      reviewedBy: adminEmail || 'admin',
+    })
+  );
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ViewMode, Tournament } from './types/tournament';
 import { usePlayers } from './hooks/usePlayers';
 import { useLocation } from './hooks/useLocation';
@@ -11,6 +11,9 @@ import {
   saveUserPreferences,
   saveUserTournaments,
   mergeTournamentOverlay,
+  checkOrCreateAccessRequest,
+  listAccessRequests,
+  ApprovalStatus,
 } from './services/syncService';
 import { SEED_TOURNAMENTS } from './data/seedTournaments';
 
@@ -30,6 +33,8 @@ import { IngestionModal } from './components/ingestion/IngestionModal';
 import { AddTournamentModal } from './components/tournament/AddTournamentModal';
 import { TournamentDrawer } from './components/details/TournamentDrawer';
 import { AuthModal } from './components/auth/AuthModal';
+import { AccessGate } from './components/auth/AccessGate';
+import { AdminModal } from './components/auth/AdminModal';
 
 export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('profile');
@@ -41,6 +46,14 @@ export function App() {
   const [isIngestModalOpen, setIsIngestModalOpen] = useState(false);
   const [isAddTournamentModalOpen, setIsAddTournamentModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+
+  // Access & Admin state
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
 
   // Cloud Sync state
   const [syncStatus, setSyncStatus] = useState<'idle' | 'loading' | 'syncing' | 'synced' | 'error'>('idle');
@@ -50,6 +63,7 @@ export function App() {
   // Auth hook
   const {
     user: authUser,
+    loading: authLoading,
     authError,
     setAuthError,
     isConfigured: isFirebaseConfigured,
@@ -105,9 +119,48 @@ export function App() {
     }
   }, [tournaments, selectedTournament]);
 
-  // Hydrate or migrate local data to Cloud Firestore when user signs in
-  useEffect(() => {
+  // Check admin / approval status whenever authUser changes
+  const refreshAccessStatus = useCallback(async () => {
     if (!authUser) {
+      setIsAdmin(false);
+      setApprovalStatus(null);
+      setAccessError(null);
+      setPendingApprovalCount(0);
+      return;
+    }
+
+    setAccessLoading(true);
+    setAccessError(null);
+    try {
+      const access = await checkOrCreateAccessRequest(authUser);
+      setIsAdmin(access.isAdmin);
+      setApprovalStatus(access.approvalStatus);
+
+      if (access.isAdmin) {
+        listAccessRequests()
+          .then((reqs) => setPendingApprovalCount(reqs.filter((r) => r.status === 'pending').length))
+          .catch(() => {});
+      }
+    } catch (err) {
+      console.error('Failed to verify access status:', err);
+      setAccessError('Could not verify approval status. Check Firestore rules and try again.');
+      setApprovalStatus('pending');
+    } finally {
+      setAccessLoading(false);
+    }
+  }, [authUser]);
+
+  useEffect(() => {
+    refreshAccessStatus();
+  }, [refreshAccessStatus]);
+
+  const isUserApproved = Boolean(
+    isFirebaseConfigured && authUser && !authLoading && !accessLoading && approvalStatus === 'approved'
+  );
+
+  // Hydrate or migrate local data to Cloud Firestore once user is signed in AND approved
+  useEffect(() => {
+    if (!authUser || approvalStatus !== 'approved') {
       hydratedUidRef.current = null;
       setSyncStatus('idle');
       setSyncError(null);
@@ -176,7 +229,7 @@ export function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser?.uid]);
+  }, [authUser?.uid, approvalStatus]);
 
   // Debounced cloud persistence for user preferences (players, location, filters)
   useEffect(() => {
@@ -291,6 +344,27 @@ export function App() {
     ? getDistanceAndETA(stats.nextTournament.course)
     : undefined;
 
+  // Enforce login + admin approval for the entire app
+  if (!isUserApproved) {
+    return (
+      <AccessGate
+        isConfigured={isFirebaseConfigured}
+        authLoading={authLoading}
+        accessLoading={accessLoading}
+        user={authUser}
+        approvalStatus={approvalStatus}
+        authError={authError}
+        accessError={accessError}
+        onClearError={() => setAuthError(null)}
+        onSignInWithGoogle={signInWithGoogle}
+        onSignInWithEmail={signInWithEmail}
+        onSignUpWithEmail={signUpWithEmail}
+        onSignOut={signOut}
+        onRefreshAccess={refreshAccessStatus}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white">
       
@@ -304,12 +378,15 @@ export function App() {
         onOpenIngestModal={() => setIsIngestModalOpen(true)}
         onOpenAddTournamentModal={() => setIsAddTournamentModalOpen(true)}
         onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onOpenAdminModal={() => setIsAdminModalOpen(true)}
         onExportCalendar={handleExportAllCalendar}
         players={players}
         selectedPlayerId={selectedPlayerId}
         onSelectPlayer={handleSelectPlayer}
         authUser={authUser}
         syncStatus={syncStatus}
+        isAdmin={isAdmin}
+        pendingApprovalCount={pendingApprovalCount}
       />
 
       {/* Main Content Area */}
@@ -488,6 +565,15 @@ export function App() {
         onSignUpWithEmail={signUpWithEmail}
         onSignOut={signOut}
       />
+
+      {isAdmin && (
+        <AdminModal
+          isOpen={isAdminModalOpen}
+          onClose={() => setIsAdminModalOpen(false)}
+          adminEmail={authUser?.email}
+          onPendingCountChange={setPendingApprovalCount}
+        />
+      )}
 
     </div>
   );

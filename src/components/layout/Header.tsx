@@ -15,7 +15,8 @@ import {
   MoreVertical,
   X,
   Cloud,
-  LogIn
+  LogIn,
+  Shield
 } from 'lucide-react';
 import { User as FirebaseUser } from 'firebase/auth';
 
@@ -28,12 +29,15 @@ interface HeaderProps {
   onOpenIngestModal: () => void;
   onOpenAddTournamentModal: () => void;
   onOpenAuthModal: () => void;
+  onOpenAdminModal?: () => void;
   onExportCalendar: () => void;
   players: Player[];
   selectedPlayerId: string;
   onSelectPlayer: (id: string) => void;
   authUser: FirebaseUser | null;
   syncStatus: 'idle' | 'loading' | 'syncing' | 'synced' | 'error';
+  isAdmin?: boolean;
+  pendingApprovalCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -45,12 +49,15 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenIngestModal,
   onOpenAddTournamentModal,
   onOpenAuthModal,
+  onOpenAdminModal,
   onExportCalendar,
   players,
   selectedPlayerId,
   onSelectPlayer,
   authUser,
   syncStatus,
+  isAdmin,
+  pendingApprovalCount = 0,
 }) => {
   const [playerDropdownOpen, setPlayerDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -246,6 +253,23 @@ export const Header: React.FC<HeaderProps> = ({
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
 
+            {/* Admin Approvals Button (Admins Only) */}
+            {isAdmin && onOpenAdminModal && (
+              <button
+                onClick={onOpenAdminModal}
+                title="Manage user approvals"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-900/70 text-amber-300 border border-amber-600/50 text-xs font-semibold transition-all shrink-0 relative"
+              >
+                <Shield className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden xl:inline">Admin</span>
+                {pendingApprovalCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
+                    {pendingApprovalCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {/* Auth / Cloud Sync Button */}
             <button
               onClick={onOpenAuthModal}
@@ -341,6 +365,27 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
 
                   <div className="border-t border-slate-800 my-1" />
+
+                  {/* Admin Approvals (Mobile) */}
+                  {isAdmin && onOpenAdminModal && (
+                    <button
+                      onClick={() => {
+                        onOpenAdminModal();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-slate-800 text-amber-300 hover:text-amber-200 transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Shield className="w-4 h-4" />
+                        <span className="text-sm font-medium">Admin Approvals</span>
+                      </div>
+                      {pendingApprovalCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black">
+                          {pendingApprovalCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
 
                   {/* Cloud Sync / Sign In */}
                   <button
