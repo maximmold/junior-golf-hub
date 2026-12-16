@@ -13,8 +13,11 @@ import {
   ChevronDown,
   User,
   MoreVertical,
-  X
+  X,
+  Cloud,
+  LogIn
 } from 'lucide-react';
+import { User as FirebaseUser } from 'firebase/auth';
 
 interface HeaderProps {
   viewMode: ViewMode;
@@ -24,10 +27,13 @@ interface HeaderProps {
   onOpenPlayerModal: () => void;
   onOpenIngestModal: () => void;
   onOpenAddTournamentModal: () => void;
+  onOpenAuthModal: () => void;
   onExportCalendar: () => void;
   players: Player[];
   selectedPlayerId: string;
   onSelectPlayer: (id: string) => void;
+  authUser: FirebaseUser | null;
+  syncStatus: 'idle' | 'loading' | 'syncing' | 'synced' | 'error';
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -38,10 +44,13 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenPlayerModal,
   onOpenIngestModal,
   onOpenAddTournamentModal,
+  onOpenAuthModal,
   onExportCalendar,
   players,
   selectedPlayerId,
   onSelectPlayer,
+  authUser,
+  syncStatus,
 }) => {
   const [playerDropdownOpen, setPlayerDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -237,6 +246,31 @@ export const Header: React.FC<HeaderProps> = ({
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
 
+            {/* Auth / Cloud Sync Button */}
+            <button
+              onClick={onOpenAuthModal}
+              title={authUser ? `Signed in as ${authUser.email} (${syncStatus})` : 'Sign in for cloud sync'}
+              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all shrink-0 ${
+                authUser
+                  ? 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border-emerald-600/50'
+                  : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/60'
+              }`}
+            >
+              {authUser ? (
+                <>
+                  <Cloud className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-pulse text-amber-400' : 'text-emerald-400'}`} />
+                  <span className="max-w-[80px] truncate hidden xl:inline">
+                    {authUser.displayName?.split(' ')[0] || 'Synced'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Sign In</span>
+                </>
+              )}
+            </button>
+
             {/* Mobile Overflow Menu Button */}
             <div className="relative lg:hidden">
               <button
@@ -304,6 +338,25 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Plus className="w-4 h-4" />
                     <span className="text-sm font-medium">Add Tournament</span>
+                  </button>
+
+                  <div className="border-t border-slate-800 my-1" />
+
+                  {/* Cloud Sync / Sign In */}
+                  <button
+                    onClick={() => {
+                      onOpenAuthModal();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-800 text-emerald-300 hover:text-emerald-200 transition-colors"
+                  >
+                    {authUser ? <Cloud className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
+                    <div className="flex-1 text-left">
+                      <div className="text-sm font-medium">{authUser ? 'Cloud Sync Account' : 'Sign In / Cloud Sync'}</div>
+                      {authUser && (
+                        <div className="text-[10px] text-slate-400 truncate">{authUser.email}</div>
+                      )}
+                    </div>
                   </button>
 
                 </div>

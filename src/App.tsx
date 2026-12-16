@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ViewMode, Tournament } from './types/tournament';
 import { usePlayers } from './hooks/usePlayers';
 import { useLocation } from './hooks/useLocation';
 import { useTournaments } from './hooks/useTournaments';
+import { useAuth } from './hooks/useAuth';
 import { generateICalendar, downloadFile } from './services/calendarExport';
 import { resetAllToDefaults } from './services/storageService';
+import {
+  loadUserCloudData,
+  saveUserPreferences,
+  saveUserTournaments,
+  mergeTournamentOverlay,
+} from './services/syncService';
+import { SEED_TOURNAMENTS } from './data/seedTournaments';
 
 // Layout & Components
 import { Header } from './components/layout/Header';
@@ -21,6 +29,7 @@ import { PlayerModal } from './components/players/PlayerModal';
 import { IngestionModal } from './components/ingestion/IngestionModal';
 import { AddTournamentModal } from './components/tournament/AddTournamentModal';
 import { TournamentDrawer } from './components/details/TournamentDrawer';
+import { AuthModal } from './components/auth/AuthModal';
 
 export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('profile');
@@ -31,6 +40,24 @@ export function App() {
   const [isPlayerModalOpen, setIsPlayerModalOpen] = useState(false);
   const [isIngestModalOpen, setIsIngestModalOpen] = useState(false);
   const [isAddTournamentModalOpen, setIsAddTournamentModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  // Cloud Sync state
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'loading' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
+
+  // Auth hook
+  const {
+    user: authUser,
+    authError,
+    setAuthError,
+    isConfigured: isFirebaseConfigured,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    signOut,
+  } = useAuth();
 
   // Hooks
   const {
@@ -68,6 +95,151 @@ export function App() {
     setAllTournaments,
     stats,
   } = useTournaments(players, userLocation);
+
+  // Keep selectedTournament in sync with updates
+  useEffect(() => {
+    if (!selectedTournament) return;
+    const latest = tournaments.find((t) => t.id === selectedTournament.id);
+    if (latest && latest !== selectedTournament) {
+      setSelectedTournament(latest);
+    }
+  }, [tournaments, selectedTournament]);
+
+  // Hydrate or migrate local data to Cloud Firestore when user signs in
+  useEffect(() => {
+    if (!authUser) {
+      hydratedUidRef.current = null;
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setSyncStatus('loading');
+    setSyncError(null);
+    hydratedUidRef.current = null;
+
+    loadUserCloudData(authUser.uid)
+      .then(async ({ preferences, overlay }) => {
+        if (cancelled) return;
+
+        if (preferences) {
+          if (Array.isArray(preferences.players) && preferences.players.length > 0) {
+            setPlayers(preferences.players);
+          }
+          if (preferences.userLocation?.lat && preferences.userLocation?.lng) {
+            updateLocation(preferences.userLocation);
+          }
+          if (preferences.defaultPlayerId) {
+            setSelectedPlayerId(preferences.defaultPlayerId);
+          }
+          if (preferences.filters) {
+            setFilters((prev) => ({ ...prev, ...preferences.filters }));
+          }
+        } else {
+          // First sign-in: seed cloud with existing local preferences
+          await saveUserPreferences(authUser.uid, {
+            email: authUser.email,
+            displayName: authUser.displayName,
+            userLocation,
+            players,
+            defaultPlayerId: selectedPlayerId,
+            filters: {
+              tour: filters.tour,
+              duration: filters.duration,
+              onlyUpcoming: filters.onlyUpcoming,
+              sortBy: filters.sortBy,
+            },
+          });
+        }
+
+        if (overlay) {
+          setAllTournaments(mergeTournamentOverlay(SEED_TOURNAMENTS, overlay));
+        } else {
+          // First sign-in: seed cloud with existing local tournament registrations/tee times
+          await saveUserTournaments(authUser.uid, tournaments);
+        }
+
+        if (!cancelled) {
+          hydratedUidRef.current = authUser.uid;
+          setSyncStatus('synced');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Failed to load Firestore user data:', err);
+        setSyncStatus('error');
+        setSyncError('Could not load cloud data. Using local cache.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser?.uid]);
+
+  // Debounced cloud persistence for user preferences (players, location, filters)
+  useEffect(() => {
+    if (!authUser || hydratedUidRef.current !== authUser.uid) return;
+
+    setSyncStatus('syncing');
+    const timer = window.setTimeout(() => {
+      saveUserPreferences(authUser.uid, {
+        email: authUser.email,
+        displayName: authUser.displayName,
+        userLocation,
+        players,
+        defaultPlayerId: selectedPlayerId,
+        filters: {
+          tour: filters.tour,
+          duration: filters.duration,
+          onlyUpcoming: filters.onlyUpcoming,
+          sortBy: filters.sortBy,
+        },
+      })
+        .then(() => {
+          setSyncStatus('synced');
+          setSyncError(null);
+        })
+        .catch((err) => {
+          console.error('Failed to save preferences to Firestore:', err);
+          setSyncStatus('error');
+          setSyncError('Failed to sync preferences to cloud.');
+        });
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUser,
+    userLocation,
+    players,
+    selectedPlayerId,
+    filters.tour,
+    filters.duration,
+    filters.onlyUpcoming,
+    filters.sortBy,
+  ]);
+
+  // Debounced cloud persistence for tournament registrations, tee times, and custom events
+  useEffect(() => {
+    if (!authUser || hydratedUidRef.current !== authUser.uid) return;
+
+    setSyncStatus('syncing');
+    const timer = window.setTimeout(() => {
+      saveUserTournaments(authUser.uid, tournaments)
+        .then(() => {
+          setSyncStatus('synced');
+          setSyncError(null);
+        })
+        .catch((err) => {
+          console.error('Failed to save tournaments to Firestore:', err);
+          setSyncStatus('error');
+          setSyncError('Failed to sync tournaments to cloud.');
+        });
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [authUser, tournaments]);
 
   // Keep filters.selectedPlayerId synced with selectedPlayerId
   const handleSelectPlayer = (id: string) => {
@@ -131,10 +303,13 @@ export function App() {
         onOpenPlayerModal={() => setIsPlayerModalOpen(true)}
         onOpenIngestModal={() => setIsIngestModalOpen(true)}
         onOpenAddTournamentModal={() => setIsAddTournamentModalOpen(true)}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onExportCalendar={handleExportAllCalendar}
         players={players}
         selectedPlayerId={selectedPlayerId}
         onSelectPlayer={handleSelectPlayer}
+        authUser={authUser}
+        syncStatus={syncStatus}
       />
 
       {/* Main Content Area */}
@@ -297,6 +472,21 @@ export function App() {
         userLocation={userLocation}
         onSetRegistration={setPlayerRegistration}
         onSetTeeTime={setPlayerTeeTime}
+      />
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        user={authUser}
+        isConfigured={isFirebaseConfigured}
+        syncStatus={syncStatus}
+        syncError={syncError}
+        authError={authError}
+        onClearError={() => setAuthError(null)}
+        onSignInWithGoogle={signInWithGoogle}
+        onSignInWithEmail={signInWithEmail}
+        onSignUpWithEmail={signUpWithEmail}
+        onSignOut={signOut}
       />
 
     </div>
